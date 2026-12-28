@@ -1,0 +1,14 @@
+{
+  "name": "stegopay",
+  "owner": { "name": "StegoPay", "email": "hello@stegopay.com" },
+  "metadata": { "description": "StegoPay plugins for coding agents" },
+  "plugins": [
+    {
+      "name": "stegopay",
+      "source": "./",
+      "description": "Crypto checkout, deposits and payouts for your app, with a test-mode MCP server.",
+      "category": "development",
+      "homepage": "https://stegopay.com"
+    }
+  ]
+}
