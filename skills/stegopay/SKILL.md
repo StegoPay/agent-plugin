@@ -69,6 +69,12 @@ Response `200`:
 
 Redirect the customer to `checkout_url`. Save `payment_id` against the order.
 
+**Optional kits.** Plain HTTP as above works in any language. In Node, `npm i @stegopay/node` does the same with
+less code: `new StegoPay().payments.create({...})`, then `verifyWebhook(rawBody, headers)` and `isPaid(event)`. In
+Python, `pip install stegopay`: `stegopay.Client().payments.create(...)`, then `stegopay.verify_webhook(raw_body, headers)`
+and `stegopay.is_paid(event)`. They read `STEGOPAY_API_KEY` and `STEGOPAY_WEBHOOK_SECRET`. Also set
+`STEGOPAY_API_URL=https://api.stegopay.com`: the Python kit stops with an error without it. Code: https://github.com/StegoPay/sdk
+
 - **`order_id` makes retries safe:** sending the same `order_id` and amount again returns the same payment
   instead of a second one. The same `order_id` with a different amount is refused with `409`.
 - `400` = a field is wrong (the `detail` says which). `401` = bad key. `402` = the merchant's prepaid credit
@@ -107,6 +113,9 @@ Then:
 - **Answer `2xx` quickly** (under 10 s). Anything else, or a timeout, is retried 8 times with backoff (1 min, 5 min, 30 min, 2 h, 6 h, then
   daily ×3): about 3½ days in all, then the event is marked dead (visible in the dashboard).
 - **Deduplicate by `event_id`:** the same event can arrive more than once. Store handled ids, skip repeats.
+- **Make "mark paid" safe to run twice:** two copies can arrive at the same moment, before either id is stored. Change
+  the order in one step, such as `UPDATE orders SET status='paid' WHERE id=? AND status<>'paid'`, and ship only if
+  that changed a row.
 - Look the order up by `data.order_id` (or `data.payment_id`), never by anything the browser sent.
 
 | `type` | What to do |
@@ -118,8 +127,9 @@ Then:
 | `payment.expired` | Nothing was paid in time. Cancel or release the order. |
 | `ping` | A test from the dashboard's "Send test event" button. Just return `200`. |
 
-Other event types (`deposit.*`, `withdrawal.*`) belong to the balance-account API; ignore any type you don't
-handle and still return `200`.
+Other event types (`deposit.*`, `withdrawal.*`) belong to the balance-account API (a deposit address per customer, and
+payouts). This guide covers checkout only; for those, read `https://api.stegopay.com/docs`. Ignore any type you don't handle and
+still return `200`.
 
 ### Node (Express)
 
