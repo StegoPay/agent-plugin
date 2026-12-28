@@ -72,8 +72,9 @@ Redirect the customer to `checkout_url`. Save `payment_id` against the order.
 **Optional kits.** Plain HTTP as above works in any language. In Node, `npm i @stegopay/node` does the same with
 less code: `new StegoPay().payments.create({...})`, then `verifyWebhook(rawBody, headers)` and `isPaid(event)`. In
 Python, `pip install stegopay`: `stegopay.Client().payments.create(...)`, then `stegopay.verify_webhook(raw_body, headers)`
-and `stegopay.is_paid(event)`. They read `STEGOPAY_API_KEY` and `STEGOPAY_WEBHOOK_SECRET`. Also set
-`STEGOPAY_API_URL=https://api.stegopay.com`: the Python kit stops with an error without it. Code: https://github.com/StegoPay/sdk
+and `stegopay.is_paid(event)`. They read `STEGOPAY_API_KEY` and `STEGOPAY_WEBHOOK_SECRET`. Use 0.1.2 or newer of either:
+older versions also need `STEGOPAY_API_URL=https://api.stegopay.com`. Code: https://github.com/StegoPay/sdk (Node) and
+https://github.com/StegoPay/stegopay-python
 
 - **`order_id` makes retries safe:** sending the same `order_id` and amount again returns the same payment
   instead of a second one. The same `order_id` with a different amount is refused with `409`.
