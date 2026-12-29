@@ -12,8 +12,8 @@ merchant's own **signer** (a Docker container on their own server) holds the key
 
 If the `stegopay` MCP tools are available, use them:
 - `read_guide`, `search_docs`, `list_assets`: the docs and the exact asset ids. Work without a key.
-- `create_test_payment`, `simulate_payment`, `get_payment`, `simulate_deposit`, `send_test_webhook`,
-  `list_webhook_deliveries`: try the integration in **test mode**. They need `STEGOPAY_API_KEY` set to a
+- `create_test_payment`, `simulate_payment`, `get_payment`, `simulate_deposit`, `set_test_webhook`,
+  `send_test_webhook`, `list_webhook_deliveries`: try the integration in **test mode**. They need `STEGOPAY_API_KEY` set to a
   `stego_test_` key (from the StegoPay dashboard, Developers page) before the agent starts, and they refuse live keys.
 
 Without the tools, everything below still works through the HTTP API.

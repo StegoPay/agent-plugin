@@ -12,8 +12,8 @@ merchant's own **signer** (a Docker container on their own server) holds the key
 
 If the `stegopay` MCP tools are available, use them:
 - `read_guide`, `search_docs`, `list_assets`: the docs and the exact asset ids. Work without a key.
-- `create_test_payment`, `simulate_payment`, `get_payment`, `simulate_deposit`, `send_test_webhook`,
-  `list_webhook_deliveries`: try the integration in **test mode**. They need `STEGOPAY_API_KEY` set to a
+- `create_test_payment`, `simulate_payment`, `get_payment`, `simulate_deposit`, `set_test_webhook`,
+  `send_test_webhook`, `list_webhook_deliveries`: try the integration in **test mode**. They need `STEGOPAY_API_KEY` set to a
   `stego_test_` key (from the StegoPay dashboard, Developers page) before the agent starts, and they refuse live keys.
 
 Without the tools, everything below still works through the HTTP API.
@@ -24,9 +24,9 @@ The rest of this file is the guide served at https://api.stegopay.com/agent.md. 
 
 # StegoPay: integration guide for AI coding agents
 
-You are adding crypto checkout to a merchant's app. Follow these steps in order. Everything here works in
-**test mode**: no real money moves, and a "Simulate payment" button on the checkout page stands in for a
-customer paying.
+You are adding crypto payments to a merchant's app. Follow these steps in order. Everything here works in
+**test mode**: no real money moves. With the test key you can do the whole setup yourself, webhook and test
+payment included. The human only needs to give you that key, and later to run the going-live step.
 
 API base URL: `https://api.stegopay.com`
 
@@ -41,6 +41,46 @@ API base URL: `https://api.stegopay.com`
    send them to the browser.
 4. **Only the webhook marks an order paid.** The redirect to `success_url` is a courtesy for the customer and
    can be faked; never fulfil an order from it.
+
+## 0. Look at the project, then pick the shortest route
+
+1. Find the framework, where an order is created, and where its price is stored. Follow the project's own style.
+2. Put `STEGOPAY_API_KEY` in the project's local env file and make sure git ignores that file. If you weren't given a
+   test key, ask the human to create one: `https://stegopay.com/dashboard`, **Connect your app**.
+3. Use the ready-made kit if there is one. Each does steps 1 and 2 below, signature check included:
+
+| Project | Install | What you write |
+|---|---|---|
+| Next.js App Router, Hono, Remix, SvelteKit | `npm i @stegopay/nextjs` | `Checkout({...})` and `Webhooks({...})` route handlers |
+| Express | `npm i @stegopay/express` | the same two; mount `Webhooks` before `express.json()` |
+| Other Node, Bun, Deno | `npm i @stegopay/node` | `new StegoPay().payments.create({...})`, `verifyWebhook(rawBody, headers)`, `isPaid(event)` |
+| Python | `pip install stegopay` | `stegopay.Client().payments.create(...)`, `stegopay.verify_webhook(raw_body, headers)`, `stegopay.is_paid(event)` |
+| Go | `go get github.com/StegoPay/stegopay-go` | see its README |
+| Rust | `cargo add stegopay` | see its README |
+| Anything else (PHP, Ruby, Java, ...) | nothing | plain HTTP, as below |
+
+The kits read `STEGOPAY_API_KEY` and `STEGOPAY_WEBHOOK_SECRET`. A whole Next.js integration:
+
+```ts
+// app/api/checkout/route.ts
+import { Checkout } from "@stegopay/nextjs";
+export const POST = Checkout({
+  payment: async (req) => {
+    const { orderId } = await req.json();
+    const order = await getOrder(orderId);            // your database: never take the price from the request
+    return order && { amount_usd: order.total, order_id: order.id, success_url: "https://shop.example/thanks" };
+  },
+});   // answers { payment_id, checkout_url }: send the customer to checkout_url
+
+// app/api/webhooks/stegopay/route.ts
+import { Webhooks } from "@stegopay/nextjs";
+export const POST = Webhooks({
+  onPaymentPaid: async (e) => { await markOrderPaid(e.data.order_id); },   // must be safe to run twice
+});
+```
+
+To keep the customer on the page instead of sending them away, open `checkout_url` with `@stegopay/checkout`
+(`openCheckout(url, { onPaid })`) or `@stegopay/react`. `onPaid` is for the screen only (rule 4).
 
 ## 1. Create a payment when the customer checks out (server side)
 
@@ -69,13 +109,6 @@ Response `200`:
 
 Redirect the customer to `checkout_url`. Save `payment_id` against the order.
 
-**Optional kits.** Plain HTTP as above works in any language. In Node, `npm i @stegopay/node` does the same with
-less code: `new StegoPay().payments.create({...})`, then `verifyWebhook(rawBody, headers)` and `isPaid(event)`. In
-Python, `pip install stegopay`: `stegopay.Client().payments.create(...)`, then `stegopay.verify_webhook(raw_body, headers)`
-and `stegopay.is_paid(event)`. They read `STEGOPAY_API_KEY` and `STEGOPAY_WEBHOOK_SECRET`. Use 0.1.2 or newer of either:
-older versions also need `STEGOPAY_API_URL=https://api.stegopay.com`. Code: https://github.com/StegoPay/sdk (Node) and
-https://github.com/StegoPay/stegopay-python
-
 - **`order_id` makes retries safe:** sending the same `order_id` and amount again returns the same payment
   instead of a second one. The same `order_id` with a different amount is refused with `409`.
 - `400` = a field is wrong (the `detail` says which). `401` = bad key. `402` = the merchant's prepaid credit
@@ -87,8 +120,8 @@ https://github.com/StegoPay/stegopay-python
 
 ## 2. Receive webhooks
 
-The merchant pastes your endpoint URL into the dashboard (Developers → Webhook) and copies the signing secret
-into `STEGOPAY_WEBHOOK_SECRET`. The URL must be public `https`. Each event is a `POST` with a JSON body:
+Add an endpoint such as `/webhooks/stegopay`. In test mode you register it yourself (step 3) and get the signing
+secret, `STEGOPAY_WEBHOOK_SECRET`. Each event is a `POST` with a JSON body:
 
 ```json
 {"event_id": "8c1f…", "type": "payment.paid", "created_at": "2026-12-28T06:01:00Z",
@@ -128,9 +161,7 @@ Then:
 | `payment.expired` | Nothing was paid in time. Cancel or release the order. |
 | `ping` | A test from the dashboard's "Send test event" button. Just return `200`. |
 
-Other event types (`deposit.*`, `withdrawal.*`) belong to the balance-account API (a deposit address per customer, and
-payouts). This guide covers checkout only; for those, read `https://api.stegopay.com/docs`. Ignore any type you don't handle and
-still return `200`.
+`deposit.*` and `withdrawal.*` events are for step 4. Ignore any type you don't handle and still return `200`.
 
 ### Node (Express)
 
@@ -207,19 +238,76 @@ def create_payment(order_id: str, amount_usd: str) -> str:
     return r.json()["checkout_url"]   # redirect the customer here
 ```
 
-## 3. Test it
+## 3. Test it yourself
 
-1. Start the app with `STEGOPAY_API_KEY` set to the **test** key.
-2. Expose the webhook endpoint publicly (deploy a preview, or a tunnel such as `cloudflared tunnel --url
-   http://localhost:3000`) and give the human the full URL to paste into the dashboard. Ask them to copy the
-   signing secret into `STEGOPAY_WEBHOOK_SECRET`.
-3. Ask the human to press **Send test event** in the dashboard: your endpoint should get a `ping` and
-   answer `200`. The dashboard's event list shows the status code you returned.
-4. Check out an order, open `checkout_url`, pick a coin, press **Simulate payment**. Within a few seconds you
-   get `payment.confirming` then `payment.paid`, and the order should be marked paid.
-5. Also test: a bad signature is rejected with `400`; the same event twice is handled once.
+You need no dashboard for this, only the test key. These `/v1/test/...` calls refuse live keys.
 
-## 4. Going live: prepare it, the human runs the installer
+1. **Get the signing secret**, and save `webhook_secret` as `STEGOPAY_WEBHOOK_SECRET` in the local env file:
+   `curl -s https://api.stegopay.com/v1/test/webhook -H "Authorization: Bearer $STEGOPAY_API_KEY"`
+2. **Give the endpoint a public https URL.** Use a deployed preview, or a tunnel to the running app such as
+   `cloudflared tunnel --url http://localhost:3000` (ask before installing it). Then register it:
+
+```
+curl -s -X PUT https://api.stegopay.com/v1/test/webhook -H "Authorization: Bearer $STEGOPAY_API_KEY" \
+  -H "Content-Type: application/json" -d '{"url": "https://YOUR-PUBLIC-URL/webhooks/stegopay"}'
+```
+
+3. **Send a test event:** `POST https://api.stegopay.com/v1/test/webhook/ping`. `GET https://api.stegopay.com/v1/test/webhook` then lists the last
+   events with the status code your server answered (`last_status`). It should be `200`.
+4. **Pay an order:** check out in the app, take the `payment_id`, and call `POST https://api.stegopay.com/v1/test/payments/{payment_id}/pay`.
+   It does the same as the **Simulate payment** button on the checkout page. Within a few seconds `payment.paid` arrives and
+   the order should be marked paid.
+5. **Check the unhappy paths:** a wrong signature gets `400`, and the same event twice marks the order once.
+
+No public URL? Test steps 4 and 5 locally: sign a body like the one in step 2 with the secret, as described there, and
+POST it to your own endpoint. Then tell the human that real delivery is still untested.
+
+When it works, tell the human what you changed, which env variables to set on their host, and show them the checkout.
+
+## 4. Optional: customer balances and payouts
+
+Only if the app keeps balances (games, marketplaces, exchanges) or pays people. Skip this for a normal shop.
+
+**Deposits.** `POST /v1/addresses` with `{"customer_id": "user_42", "asset": "USDT-TRON"}` returns that customer's own
+`address` (and `destination_tag` for XRP: show both). It is always the same one, so you can call it each time.
+Credit the balance on `deposit.confirmed`, once per `deposit_id`, using `data.customer_id`, `data.asset` and `data.amount`.
+In test mode, `POST /v1/test/deposits` with `{"customer_id": "user_42", "asset": "USDT-TRON", "amount": "5000000"}` fakes one.
+
+**Payouts.** `POST /v1/withdrawals`. Your backend signs each one with `STEGOPAY_WITHDRAWAL_SECRET`, which StegoPay never
+sees: the merchant's signer checks it, so nobody else can order a payout. In test mode any random string works as the
+secret. For live, the signer's setup shows the real one to the human, who puts it in the server's env.
+
+```python
+import hashlib, hmac, os
+import httpx
+
+def authorization(withdrawal_id: str, asset: str, to: str, tag, amount: str) -> str:
+    message = "|".join(["v1", withdrawal_id, asset, to, "" if tag is None else str(tag), amount])
+    return hmac.new(os.environ["STEGOPAY_WITHDRAWAL_SECRET"].encode(), message.encode(), hashlib.sha256).hexdigest()
+
+def send_payout(withdrawal_id: str, asset: str, to: str, amount: str, tag=None) -> dict:
+    """amount: whole base units as a string ("25000000" = 25 USDT on Tron). tag: XRP destination tag only."""
+    body = {"withdrawal_id": withdrawal_id, "asset": asset, "to": to, "amount": amount,
+            "authorization": authorization(withdrawal_id, asset, to, tag, amount)}
+    if tag is not None:
+        body["destination_tag"] = tag
+    r = httpx.post("https://api.stegopay.com/v1/withdrawals", json=body, timeout=15,
+                   headers={"Authorization": f"Bearer {os.environ['STEGOPAY_API_KEY']}"})
+    r.raise_for_status()
+    return r.json()
+```
+
+- **Take the money off the customer's balance first**, in the same database transaction that saves `withdrawal_id`. Then send.
+- **Retry with the same `withdrawal_id`.** It never pays twice. A timeout doesn't mean it failed: ask again, or
+  `GET /v1/withdrawals/{withdrawal_id}`.
+- **Settle from the final status:** `withdrawal.confirmed` is paid. Give the balance back only on `withdrawal.failed` or
+  `withdrawal.refused`; a retry then needs a new `withdrawal_id`. On `review`, wait and never refund: it may have been sent.
+- **Limits.** The merchant's signer refuses payouts over its limits, 1,000 per payout and 10,000 per day for each stablecoin
+  to start with. The human raises them in the signer's `policy.yaml`.
+- **Several payouts can share one `txid`** on Bitcoin, Litecoin and Dogecoin, because one transaction pays them together.
+  Match on `withdrawal_id`, and don't put a unique index on `txid`.
+
+## 5. Going live: prepare it, the human runs the installer
 
 Live mode needs the **signer**: a small Docker container on a server the merchant controls. It holds the
 merchant's keys and signs their sweeps and withdrawals, so StegoPay never holds funds. It only makes outbound
@@ -233,13 +321,17 @@ What you do:
 3. If you have shell access to that server, you may check that `docker --version` works and install Docker if
    the human agrees. Don't install anything else for the signer.
 4. Give the human this checklist:
-   - In the dashboard, **Get started → step 5** gives a one-line install command. Run it **yourself**, in an
+   - In the dashboard, **Install the signer** gives a one-line install command. Run it **yourself**, in an
      interactive terminal on that server.
    - It shows a 24-word recovery phrase once. Write it on paper; it's the only backup of the funds.
+     If you send payouts, also save the withdrawal secret it shows as `STEGOPAY_WITHDRAWAL_SECRET` in your server's env.
    - Limits (largest withdrawal, daily cap) are in `~/stegopay-signer/data/policy.yaml`; restart the signer after editing.
-   - StegoPay reviews the account, then they create a **live** key and live webhook URL.
-5. Your code only needs `STEGOPAY_API_KEY` and `STEGOPAY_WEBHOOK_SECRET` swapped for the live values.
-   Nothing else changes.
+   - StegoPay reviews the account, usually within a day. Then create a **live** key, set the live webhook URL, and copy
+     its signing secret, all on the dashboard's Developers page.
+   - Later, updating the signer is one command. Keys and limits stay in the `data` folder:
+     `docker pull ghcr.io/stegopay/signer:1 && docker rm -f stegopay-signer && docker run -d --name stegopay-signer --restart unless-stopped -v ~/stegopay-signer/data:/data ghcr.io/stegopay/signer:1 run`
+5. The host's env gets the live `STEGOPAY_API_KEY` and `STEGOPAY_WEBHOOK_SECRET`; the human enters those there, not in
+   this chat. The code doesn't change.
 
 **Never run `install.sh` or `signer setup` yourself, and never read `~/stegopay-signer/data`.** The installer
 refuses to run without a real terminal for this reason.
@@ -247,7 +339,7 @@ refuses to run without a real terminal for this reason.
 ## Reference
 
 - Full API (OpenAPI): `https://api.stegopay.com/docs`
-- Dashboard: `https://api.stegopay.com/dashboard`
+- Dashboard: `https://stegopay.com/dashboard`
 - Coins (use these exact `asset` ids): USDT-ETH, USDC-ETH, USDT-BSC, USDC-BSC, USDT-POLYGON, USDC-BASE,
   USDT-TRON, USDC-SOL, BTC, LTC, DOGE, ETH, ETH-BASE, ETH-ARB, BNB, TRX, SOL, XRP. `GET /v1/assets` returns the
   live list. Each payment offers the coins the merchant enabled, stablecoins first.

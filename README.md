@@ -6,7 +6,7 @@ This plugin gives the agent:
 - **The `stegopay` skill**: the tested integration guide (hosted checkout, deposit addresses, payouts, signed
   webhooks, going live).
 - **The StegoPay MCP server** at `https://api.stegopay.com/mcp`: docs search, the exact asset list, and
-  test-mode actions (create a payment, simulate paying it, simulate a deposit, send a test webhook, see what was
+  test-mode actions (create a payment, simulate paying it, simulate a deposit, set and send a test webhook, see what was
   delivered). Test mode moves no real money.
 
 StegoPay never holds your funds. Going live means running the StegoPay signer, a Docker container on your own
