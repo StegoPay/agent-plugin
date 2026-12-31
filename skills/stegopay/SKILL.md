@@ -287,7 +287,9 @@ When it works, tell the human what you changed, which env variables to set on th
 Only if the app keeps balances (games, marketplaces, exchanges) or pays people. Skip this for a normal shop.
 
 **Deposits.** `POST /v1/addresses` with `{"customer_id": "user_42", "asset": "USDT-TRON"}` returns that customer's own
-`address` (and `destination_tag` for XRP: show both). It is always the same one, so you can call it each time.
+`address` (and `destination_tag` for XRP, Stellar and TON: show both; on Stellar it is the memo, type ID, and on TON
+the comment the customer must add). It is always the same one, so you can call it each time. A deposit sent without it
+isn't credited automatically.
 Credit the balance on `deposit.confirmed`, once per `deposit_id`, using `data.customer_id`, `data.asset` and `data.amount`.
 In test mode, `POST /v1/test/deposits` with `{"customer_id": "user_42", "asset": "USDT-TRON", "amount": "5000000"}` fakes one.
 
@@ -304,7 +306,7 @@ def authorization(withdrawal_id: str, asset: str, to: str, tag, amount: str) -> 
     return hmac.new(os.environ["STEGOPAY_WITHDRAWAL_SECRET"].encode(), message.encode(), hashlib.sha256).hexdigest()
 
 def send_payout(withdrawal_id: str, asset: str, to: str, amount: str, tag=None) -> dict:
-    """amount: whole base units as a string ("25000000" = 25 USDT on Tron). tag: XRP destination tag only."""
+    """amount: whole base units as a string ("25000000" = 25 USDT on Tron). tag: XRP destination tag, Stellar memo ID or TON comment (digits)."""
     body = {"withdrawal_id": withdrawal_id, "asset": asset, "to": to, "amount": amount,
             "authorization": authorization(withdrawal_id, asset, to, tag, amount)}
     if tag is not None:
@@ -325,11 +327,11 @@ def send_payout(withdrawal_id: str, asset: str, to: str, amount: str, tag=None) 
 - **Several payouts can share one `txid`** on Bitcoin, Litecoin and Dogecoin, because one transaction pays them together.
   Match on `withdrawal_id`, and don't put a unique index on `txid`.
 
-## 5. Ask: Bitcoin over Lightning? (beta)
+## 5. Ask: Bitcoin over Lightning?
 
 **Ask the human, in these words or close to them, and wait for the answer:** "Do you also want to accept Bitcoin over
 Lightning? Customers pay in seconds for a fee of a few satoshis, from wallets like Phoenix, Wallet of Satoshi, Strike or
-Cash App. It runs in your signer, so you'll need a free API key from Breez. It's new (beta), so start with small limits."
+Cash App. It runs in your signer, so you'll need a free API key from Breez. Start with small limits."
 If they say no, skip to step 6.
 
 If yes, do all of this:
@@ -381,8 +383,8 @@ If yes, do all of this:
      them: it is their account.
    - New signer: the installer asks for the key; paste it there.
    - Signer already running: put `BREEZ_API_KEY=<the key>` in `~/stegopay-signer/signer.env` (`chmod 600`), then restart
-     the signer with that file:
-     `docker pull ghcr.io/stegopay/signer:1 && docker rm -f stegopay-signer && docker run -d --name stegopay-signer --restart unless-stopped --env-file ~/stegopay-signer/signer.env -v ~/stegopay-signer/data:/data ghcr.io/stegopay/signer:1 run`
+     the signer with that file (this also updates it to signer 1.6.1, pinned by digest):
+     `touch ~/stegopay-signer/signer.env && docker pull 'ghcr.io/stegopay/signer:1.6.1@sha256:7f818e04034f4f69edbaa15a03a70590ce7df352bcd12a3f2abf1c1227108902' && docker rm -f stegopay-signer && docker run -d --name stegopay-signer --restart unless-stopped --env-file ~/stegopay-signer/signer.env -v ~/stegopay-signer/data:/data 'ghcr.io/stegopay/signer:1.6.1@sha256:7f818e04034f4f69edbaa15a03a70590ce7df352bcd12a3f2abf1c1227108902' run`
      If you have shell access to that server you may run this yourself once the human has put the key in the file;
      still never open `~/stegopay-signer/data`.
    - `docker logs stegopay-signer | grep Lightning` should say `Lightning on`. Lightning then turns on for the account
@@ -394,7 +396,7 @@ If yes, do all of this:
      `lightning: "10000"`; under `max_fee_per_24h:` the line `lightning: "200000"`. You never edit or read that file.
    - The Lightning wallet is made from the same 24 words, so the same paper backup recovers it. It needs no channels
      and no liquidity management.
-   - **Beta:** suggest lower Lightning payout limits than the defaults above until it has run for a while, and keep only
+   - **Start small:** suggest lower Lightning payout limits than the defaults above until it has run for a while, and keep only
      what the app needs in the Lightning wallet.
 
 ## 6. Going live: prepare it, the human runs the installer
@@ -419,8 +421,14 @@ What you do:
    - Limits (largest withdrawal, daily cap) are in `~/stegopay-signer/data/policy.yaml`; restart the signer after editing.
    - StegoPay reviews the account, usually within a day. Then create a **live** key, set the live webhook URL, and copy
      its signing secret, all on the dashboard's Developers page.
-   - Later, updating the signer is one command. Keys and limits stay in the `data` folder:
-     `touch ~/stegopay-signer/signer.env && docker pull ghcr.io/stegopay/signer:1 && docker rm -f stegopay-signer && docker run -d --name stegopay-signer --restart unless-stopped --env-file ~/stegopay-signer/signer.env -v ~/stegopay-signer/data:/data ghcr.io/stegopay/signer:1 run`
+   - Later, updating the signer is one command. Keys and limits stay in the `data` folder. It installs one exact
+     image, signer 1.6.1 pinned by digest (never a tag such as `:1` or `:latest`, which can be moved):
+     `touch ~/stegopay-signer/signer.env && docker pull 'ghcr.io/stegopay/signer:1.6.1@sha256:7f818e04034f4f69edbaa15a03a70590ce7df352bcd12a3f2abf1c1227108902' && docker rm -f stegopay-signer && docker run -d --name stegopay-signer --restart unless-stopped --env-file ~/stegopay-signer/signer.env -v ~/stegopay-signer/data:/data 'ghcr.io/stegopay/signer:1.6.1@sha256:7f818e04034f4f69edbaa15a03a70590ce7df352bcd12a3f2abf1c1227108902' run`
+     Or `curl -fsSL https://api.stegopay.com/install.sh | sh -s -- update`, which also checks the signature when cosign is installed.
+   - To check the image first, with [cosign](https://docs.sigstore.dev/cosign/system_config/installation/):
+     `cosign verify --certificate-identity 'https://github.com/StegoPay/signer/.github/workflows/release.yml@refs/tags/v1.6.1' --certificate-oidc-issuer 'https://token.actions.githubusercontent.com' 'ghcr.io/stegopay/signer:1.6.1@sha256:7f818e04034f4f69edbaa15a03a70590ce7df352bcd12a3f2abf1c1227108902'`
+     and make sure the digest matches the release page on GitHub, `https://github.com/StegoPay/signer/releases/tag/v1.6.1` (a second source: StegoPay
+     serves this guide and the installer, GitHub serves that page).
 5. The host's env gets the live `STEGOPAY_API_KEY` and `STEGOPAY_WEBHOOK_SECRET`; the human enters those there, not in
    this chat. The code doesn't change.
 
@@ -433,6 +441,23 @@ refuses to run without a real terminal for this reason.
 - Dashboard: `https://stegopay.com/dashboard`
 - Coins (use these exact `asset` ids): USDT-ETH, USDC-ETH, USDT-BSC, USDC-BSC, USDT-POLYGON, USDC-BASE,
   USDT-TRON, USDC-SOL, BTC, LTC, DOGE, ETH, ETH-BASE, ETH-ARB, BNB, TRX, SOL, XRP, BTC-LN (Bitcoin over
-  Lightning, beta, on once the signer runs it: step 5), and DASH and ZEC (transparent t1 addresses; switched on per account
-  on request). `GET /v1/assets` returns the
-  live list. Each payment offers the coins the merchant enabled, stablecoins first.
+  Lightning, on once the signer runs it: step 5), and DASH and ZEC (transparent t1 addresses; switched on per account
+  on request). Since signer 1.5.0 also USDC-POLYGON, USDC-ARB, USDT-ARB, EURC-ETH, EURC-BASE, DAI-ETH, PYUSD-ETH, and
+  three more networks: Optimism (ETH-OP, USDC-OP, USDT-OP), Avalanche (AVAX, USDC-AVAX, USDT-AVAX) and Linea (ETH-LINEA,
+  USDC-LINEA). An account gets these once its signer runs 1.5.0 or newer; the new networks also need their lines under
+  `max_fee` and `gas_topup` in `policy.yaml` (new signers write them). The two euro coins are priced at the euro's rate.
+  Since signer 1.6.0 also BCH (Bitcoin Cash, CashAddr `bitcoincash:q...` addresses; payouts take CashAddr only, never
+  legacy 1... addresses, which look exactly like Bitcoin ones). It needs `max_fee.bitcoincash` in `policy.yaml`.
+  BCH has 8 decimals and confirms after 6 blocks (about an hour).
+  Since signer 1.6.0 also Stellar: XLM and USDC-XLM (Circle's dollar coin; both have 7 decimals). It needs
+  `max_fee.stellar` in `policy.yaml`. A USDC-XLM payout only reaches an account that already has a trustline for it;
+  otherwise it fails before anything is sent. Before Stellar works, the merchant sends 2.5 to 3 XLM to their Stellar
+  hot address: 1 XLM opens the account, 0.5 XLM holds the USDC trustline (the signer adds it by itself once the
+  XLM arrives), and the rest pays fees. An XLM payout to an account that doesn't exist yet must be at least 1 XLM.
+  Stellar deposits are final as soon as they are in a ledger (a few seconds).
+  Since signer 1.6.0 also The Open Network (TON): GRAM (Gram, formerly Toncoin; 9 decimals) and USDT-TON (6 decimals),
+  once the signer has a `ton` line under `max_fee`. Each customer is told apart by the numeric comment returned as
+  `destination_tag`. The merchant sends a little GRAM to the TON hot address before the first payout, which also
+  sets up that wallet. Each USDT-TON payout attaches 0.05 GRAM for its fees; most of it comes back. Deposits are
+  final in about a second.
+  `GET /v1/assets` returns the live list. Each payment offers the coins the merchant enabled, stablecoins first.
