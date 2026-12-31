@@ -96,7 +96,8 @@ Content-Type: application/json
   "success_url": "https://shop.example/thanks",  // optional, where the customer goes after paying
   "cancel_url": "https://shop.example/cart",     // optional, the "back to shop" link
   "metadata": {"cart": "abc"},                   // optional, any JSON object, returned in webhooks
-  "assets": ["USDT-TRON", "USDC-BASE", "BTC"]    // optional, limit the coins offered
+  "assets": ["USDT-TRON", "USDC-BASE", "BTC"],   // optional, limit the coins offered
+  "appearance": {"accent": "#2340c7"}            // optional, make the page look like the app (see below)
 }
 ```
 
@@ -114,6 +115,23 @@ Redirect the customer to `checkout_url`. Save `payment_id` against the order.
 - `400` = a field is wrong (the `detail` says which). `401` = bad key. `402` = the merchant's prepaid credit
   ran out (live mode only): show "payments are unavailable, try later" and tell the human to top up.
 - The link is valid for 24 hours. Once the customer picks a coin, the crypto price is locked for 30 minutes.
+
+**Make the checkout look like the app.** The human can design it in the dashboard (Checkout), which is saved for every
+payment. To do it in code instead, or to change it for one payment, send `appearance`; anything left out comes from the
+saved design, and `null` means "the default". Read the values from the app's own styles. All fields are optional:
+
+| Field | Values |
+|---|---|
+| `logo` | an `https://` URL of an image (square or wide) |
+| `accent` | brand colour for buttons, `"#rrggbb"` |
+| `background` | page colour, `"#rrggbb"`; text and lines adjust so they stay readable |
+| `theme` | `"light"`, `"dark"` or `"auto"` (follows the customer's device) |
+| `font` | `"inter"`, `"instrument"`, `"poppins"`, `"overpass"`, `"lora"`, `"mono"` or `"system"` |
+| `radius` | corner size, `0` to `24` |
+| `layout` | `"split"` (order beside the payment), `"compact"` (above it) or `"auto"` |
+| `panel` | the order's background: `"plain"` or `"brand"` |
+
+It is set with the secret key only, never in the checkout link. A small "Powered by StegoPay" line stays in the footer.
 
 `GET https://api.stegopay.com/v1/payments/{payment_id}` returns the same object (use it to double-check, or for a
 "refresh status" button). `GET https://api.stegopay.com/v1/payments?status=paid&limit=50` lists payments.
@@ -307,7 +325,79 @@ def send_payout(withdrawal_id: str, asset: str, to: str, amount: str, tag=None) 
 - **Several payouts can share one `txid`** on Bitcoin, Litecoin and Dogecoin, because one transaction pays them together.
   Match on `withdrawal_id`, and don't put a unique index on `txid`.
 
-## 5. Going live: prepare it, the human runs the installer
+## 5. Ask: Bitcoin over Lightning? (beta)
+
+**Ask the human, in these words or close to them, and wait for the answer:** "Do you also want to accept Bitcoin over
+Lightning? Customers pay in seconds for a fee of a few satoshis, from wallets like Phoenix, Wallet of Satoshi, Strike or
+Cash App. It runs in your signer, so you'll need a free API key from Breez. It's new (beta), so start with small limits."
+If they say no, skip to step 6.
+
+If yes, do all of this:
+
+1. **Code.** Lightning is the asset `BTC-LN`; amounts are whole **satoshis** (8 decimals, like `BTC`).
+   - **Checkout:** nothing to change. Once Lightning is on, the checkout page offers it and shows an invoice for the
+     exact amount; `payment.paid` arrives the same way.
+   - **Deposits** (only if the app keeps balances): each customer gets a permanent **Lightning address** on the
+     merchant's own domain (`u7k2m9qx4hfa@shop.com`); their customers never see StegoPay. First set the domain:
+     - **Ask the human** which domain the addresses should end in. Suggest the app's own website domain, the one
+       customers know (e.g. `shop.com`); a subdomain like `pay.shop.com` also works. Use exactly what they say; only a
+       plain host name is accepted (no `https://`, path or port).
+     - `PUT /v1/lightning/domain` with `{"domain": "shop.com"}`. The answer's `forward` lists the two paths their
+       website must **proxy** (rewrite, never redirect), keeping the rest of the path and the query:
+       `/.well-known/lnurlp/*` and `/lnurlp/*`, each to a URL under `https://api.stegopay.com/ln/<their route>/`.
+       Use those URLs exactly: the route is the account's own and proves the domain is theirs. If the
+       website is in this project, add them (Next.js `rewrites()`, nginx `location` + `proxy_pass` with the upstream's
+       own Host, a Cloudflare rule…); otherwise tell the human exactly what to add where.
+     - Watch out for a host that redirects the bare domain to `www` (Vercel and Netlify domain settings often do): the
+       two paths must answer on the exact domain chosen, without any redirect. Exempt them, or choose the domain that
+       serves directly.
+     - `POST /v1/lightning/domain/check` once the site is deployed: `verified: true` means both paths reach StegoPay.
+       Until then `POST /v1/addresses` for `BTC-LN` answers 400 with `"code": "no_lightning_domain"` (handle it:
+       offer invoices meanwhile). In test mode any domain counts at once.
+     - **Names:** if the app has usernames, give each customer theirs: `PUT /v1/lightning/names` with
+       `{"customer_id": "user_42", "name": "alice"}` → `alice@shop.com` (a-z, 0-9, `.` `-` `_`, up to 40). `409` with
+       `"code": "name_taken"` if another customer has or had it. After a rename the new name is shown and the old one
+       keeps paying the same customer. Without a name, the address uses a random one (`u7k2m9qx4hfa@shop.com`).
+     Then `POST /v1/addresses` with `{"customer_id": "user_42", "asset": "BTC-LN"}` returns the Lightning `address` and
+     the same as an `lnurl`. Show both, with a QR of the `lnurl`. It never expires and can be paid any number of times,
+     any amount. Credit on `deposit.confirmed` as for any coin: Lightning deposits confirm at once.
+   - **One-off invoices** (optional): `POST /v1/lightning/invoices` with `{"customer_id": "user_42", "amount": "25000"}`
+     (leave `amount` out to let the payer choose) returns `invoice` (BOLT11) once the merchant's signer made it, usually
+     within 3 seconds. If `status` is still `requested`, ask `GET /v1/lightning/invoices/{invoice_id}` again.
+   - **Payouts** (only if the app pays people): `POST /v1/withdrawals` with `asset: "BTC-LN"` and `to` either a BOLT11
+     invoice (`lnbc…`) or a Lightning address (`name@domain`, lower case). For an invoice with an amount, `amount` must
+     equal it. Sign `to` exactly as you send it. `withdrawal.confirmed` comes within seconds; its `txid` is the payment
+     hash. Never take an invoice from anywhere but the customer.
+     - **Fee limit:** the routing fee is only known when paying, and the payee can make it dear. If the app charges its
+       user a fixed fee, send `"max_fee": "<sats>"` (what the user was charged) and sign the **v2** message
+       `v2|withdrawal_id|BTC-LN|to||amount|max_fee` instead of v1. A dearer route is then refused before anything is
+       paid (`withdrawal.refused`: refund the user). Needs signer 1.4.0 or newer.
+     - **Paying your own customers:** a payout to one of the merchant's own Lightning addresses or invoices answers
+       400 with `"code": "own_destination"` and is never created: move the balance inside the app instead.
+2. **Test mode:** all of the above works with the test key. `POST /v1/test/deposits` with `"asset": "BTC-LN"` fakes a
+   deposit; test invoices are made up and can't be paid by a real wallet.
+3. **For going live, tell the human:**
+   - Get a free API key from Breez at `https://breez.technology/request-api-key/` (they email it). You can't do this for
+     them: it is their account.
+   - New signer: the installer asks for the key; paste it there.
+   - Signer already running: put `BREEZ_API_KEY=<the key>` in `~/stegopay-signer/signer.env` (`chmod 600`), then restart
+     the signer with that file:
+     `docker pull ghcr.io/stegopay/signer:1 && docker rm -f stegopay-signer && docker run -d --name stegopay-signer --restart unless-stopped --env-file ~/stegopay-signer/signer.env -v ~/stegopay-signer/data:/data ghcr.io/stegopay/signer:1 run`
+     If you have shell access to that server you may run this yourself once the human has put the key in the file;
+     still never open `~/stegopay-signer/data`.
+   - `docker logs stegopay-signer | grep Lightning` should say `Lightning on`. Lightning then turns on for the account
+     by itself, and receiving works at once.
+   - Lightning payouts need limits in `policy.yaml`. A signer set up before Lightning existed has none, so it refuses
+     them until the human adds these lines (their own numbers are fine) and restarts the signer:
+     `BTC-LN` in `allowed_assets`; under `withdrawals:` the line
+     `BTC-LN: { max_per_withdrawal: "2000000", max_per_24h: "20000000" }` (0.02 / 0.2 BTC); under `max_fee:` the line
+     `lightning: "10000"`; under `max_fee_per_24h:` the line `lightning: "200000"`. You never edit or read that file.
+   - The Lightning wallet is made from the same 24 words, so the same paper backup recovers it. It needs no channels
+     and no liquidity management.
+   - **Beta:** suggest lower Lightning payout limits than the defaults above until it has run for a while, and keep only
+     what the app needs in the Lightning wallet.
+
+## 6. Going live: prepare it, the human runs the installer
 
 Live mode needs the **signer**: a small Docker container on a server the merchant controls. It holds the
 merchant's keys and signs their sweeps and withdrawals, so StegoPay never holds funds. It only makes outbound
@@ -323,13 +413,14 @@ What you do:
 4. Give the human this checklist:
    - In the dashboard, **Install the signer** gives a one-line install command. Run it **yourself**, in an
      interactive terminal on that server.
+   - If they want Lightning (step 5), have the Breez API key ready: the installer asks for it.
    - It shows a 24-word recovery phrase once. Write it on paper; it's the only backup of the funds.
      If you send payouts, also save the withdrawal secret it shows as `STEGOPAY_WITHDRAWAL_SECRET` in your server's env.
    - Limits (largest withdrawal, daily cap) are in `~/stegopay-signer/data/policy.yaml`; restart the signer after editing.
    - StegoPay reviews the account, usually within a day. Then create a **live** key, set the live webhook URL, and copy
      its signing secret, all on the dashboard's Developers page.
    - Later, updating the signer is one command. Keys and limits stay in the `data` folder:
-     `docker pull ghcr.io/stegopay/signer:1 && docker rm -f stegopay-signer && docker run -d --name stegopay-signer --restart unless-stopped -v ~/stegopay-signer/data:/data ghcr.io/stegopay/signer:1 run`
+     `touch ~/stegopay-signer/signer.env && docker pull ghcr.io/stegopay/signer:1 && docker rm -f stegopay-signer && docker run -d --name stegopay-signer --restart unless-stopped --env-file ~/stegopay-signer/signer.env -v ~/stegopay-signer/data:/data ghcr.io/stegopay/signer:1 run`
 5. The host's env gets the live `STEGOPAY_API_KEY` and `STEGOPAY_WEBHOOK_SECRET`; the human enters those there, not in
    this chat. The code doesn't change.
 
@@ -341,5 +432,7 @@ refuses to run without a real terminal for this reason.
 - Full API (OpenAPI): `https://api.stegopay.com/docs`
 - Dashboard: `https://stegopay.com/dashboard`
 - Coins (use these exact `asset` ids): USDT-ETH, USDC-ETH, USDT-BSC, USDC-BSC, USDT-POLYGON, USDC-BASE,
-  USDT-TRON, USDC-SOL, BTC, LTC, DOGE, ETH, ETH-BASE, ETH-ARB, BNB, TRX, SOL, XRP. `GET /v1/assets` returns the
+  USDT-TRON, USDC-SOL, BTC, LTC, DOGE, ETH, ETH-BASE, ETH-ARB, BNB, TRX, SOL, XRP, BTC-LN (Bitcoin over
+  Lightning, beta, on once the signer runs it: step 5), and DASH and ZEC (transparent t1 addresses; switched on per account
+  on request). `GET /v1/assets` returns the
   live list. Each payment offers the coins the merchant enabled, stablecoins first.
