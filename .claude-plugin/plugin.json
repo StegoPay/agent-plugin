@@ -1,6 +1,6 @@
 {
   "name": "stegopay",
-  "version": "0.4.0",
+  "version": "0.5.0",
   "description": "Add StegoPay crypto checkout, deposits and payouts to your app: the integration guide as a skill, plus an MCP server for docs and test-mode payments.",
   "author": { "name": "StegoPay", "email": "hello@stegopay.com", "url": "https://stegopay.com" },
   "homepage": "https://stegopay.com",
