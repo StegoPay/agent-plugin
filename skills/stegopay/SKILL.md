@@ -34,8 +34,8 @@ API base URL: `https://api.stegopay.com`
 
 1. **Never ask for, read, store or print a recovery phrase, seed, private key or `policy.yaml`.** Those live
    only on the merchant's own server, inside the signer. If you see one, stop and tell the human.
-2. **Never run the signer installer (`install.sh`) or `signer setup` yourself.** Going live is a step the
-   human does in their own terminal; it shows them a recovery phrase that no agent may see.
+2. **Never run the signer installer (`install.sh`), `signer setup` or `signer migrate` yourself.** Going live is a
+   step the human does in their own terminal; it shows them a recovery phrase that no agent may see.
 3. **Keys come from the environment.** The API key is in `STEGOPAY_API_KEY` (test keys start `stego_test_`, live keys
    `stego_live_`), the webhook signing secret in `STEGOPAY_WEBHOOK_SECRET`. Never hard-code or commit them, never
    send them to the browser.
@@ -424,8 +424,8 @@ If yes, do all of this:
      them: it is their account.
    - New signer: the installer asks for the key; paste it there.
    - Signer already running: put `BREEZ_API_KEY=<the key>` in `~/stegopay-signer/signer.env` (`chmod 600`), then restart
-     the signer with that file (this also updates it to signer 1.7.0, pinned by digest):
-     `touch ~/stegopay-signer/signer.env && docker pull 'ghcr.io/stegopay/signer:1.7.0@sha256:f21be8fdfb359604efe764e60e944f8a1f0d9699f7fddc465d92034999afb9f5' && docker rm -f stegopay-signer && docker run -d --name stegopay-signer --restart unless-stopped --env-file ~/stegopay-signer/signer.env -v ~/stegopay-signer/data:/data 'ghcr.io/stegopay/signer:1.7.0@sha256:f21be8fdfb359604efe764e60e944f8a1f0d9699f7fddc465d92034999afb9f5' run`
+     the signer with that file (this also updates it to signer 1.8.0, pinned by digest):
+     `touch ~/stegopay-signer/signer.env && docker pull 'ghcr.io/stegopay/signer:1.8.0@sha256:e8667a075b53b6eb1db106c82c5c528c7d1f19ae284dcbe9a86b813cccdc15de' && docker rm -f stegopay-signer && docker run -d --name stegopay-signer --restart unless-stopped --env-file ~/stegopay-signer/signer.env -v ~/stegopay-signer/data:/data 'ghcr.io/stegopay/signer:1.8.0@sha256:e8667a075b53b6eb1db106c82c5c528c7d1f19ae284dcbe9a86b813cccdc15de' run`
      If you have shell access to that server you may run this yourself once the human has put the key in the file;
      still never open `~/stegopay-signer/data`.
    - `docker logs stegopay-signer | grep Lightning` should say `Lightning on`. Lightning then turns on for the account
@@ -463,16 +463,16 @@ What you do:
    - StegoPay reviews the account, usually within a day. Then create a **live** key, set the live webhook URL, and copy
      its signing secret, all on the dashboard's Developers page.
    - Later, updating the signer is one command. Keys and limits stay in the `data` folder. It installs one exact
-     image, signer 1.7.0 pinned by digest (never a tag such as `:1` or `:latest`, which can be moved):
-     `touch ~/stegopay-signer/signer.env && docker pull 'ghcr.io/stegopay/signer:1.7.0@sha256:f21be8fdfb359604efe764e60e944f8a1f0d9699f7fddc465d92034999afb9f5' && docker rm -f stegopay-signer && docker run -d --name stegopay-signer --restart unless-stopped --env-file ~/stegopay-signer/signer.env -v ~/stegopay-signer/data:/data 'ghcr.io/stegopay/signer:1.7.0@sha256:f21be8fdfb359604efe764e60e944f8a1f0d9699f7fddc465d92034999afb9f5' run`
+     image, signer 1.8.0 pinned by digest (never a tag such as `:1` or `:latest`, which can be moved):
+     `touch ~/stegopay-signer/signer.env && docker pull 'ghcr.io/stegopay/signer:1.8.0@sha256:e8667a075b53b6eb1db106c82c5c528c7d1f19ae284dcbe9a86b813cccdc15de' && docker rm -f stegopay-signer && docker run -d --name stegopay-signer --restart unless-stopped --env-file ~/stegopay-signer/signer.env -v ~/stegopay-signer/data:/data 'ghcr.io/stegopay/signer:1.8.0@sha256:e8667a075b53b6eb1db106c82c5c528c7d1f19ae284dcbe9a86b813cccdc15de' run`
      Or `curl -fsSL https://api.stegopay.com/install.sh | sh -s -- update`.
    - The installer (new install and `update`) checks the image's signature before it pulls or runs it: with cosign if
      it's installed, else with Sigstore's cosign image in Docker (`ghcr.io/sigstore/cosign/cosign:v3.1.7@sha256:14c59b6bf8c81a92558aef3628978860e0ca4997797cff8d1bb363d61266134d`). The server needs to reach
      `ghcr.io` and `*.sigstore.dev`. If the check fails or can't run, the installer stops. Only setting
      `STEGOPAY_SKIP_VERIFY=1` skips it, with a warning; don't suggest that unless the human has checked the image.
    - To check the image by hand, with [cosign](https://docs.sigstore.dev/cosign/system_config/installation/):
-     `cosign verify --certificate-identity 'https://github.com/StegoPay/signer/.github/workflows/release.yml@refs/tags/v1.7.0' --certificate-oidc-issuer 'https://token.actions.githubusercontent.com' 'ghcr.io/stegopay/signer:1.7.0@sha256:f21be8fdfb359604efe764e60e944f8a1f0d9699f7fddc465d92034999afb9f5'`
-     and make sure the digest matches the release page on GitHub, `https://github.com/StegoPay/signer/releases/tag/v1.7.0` (a second source: StegoPay
+     `cosign verify --certificate-identity 'https://github.com/StegoPay/signer/.github/workflows/release.yml@refs/tags/v1.8.0' --certificate-oidc-issuer 'https://token.actions.githubusercontent.com' 'ghcr.io/stegopay/signer:1.8.0@sha256:e8667a075b53b6eb1db106c82c5c528c7d1f19ae284dcbe9a86b813cccdc15de'`
+     and make sure the digest matches the release page on GitHub, `https://github.com/StegoPay/signer/releases/tag/v1.8.0` (a second source: StegoPay
      serves this guide and the installer, GitHub serves that page). From signer 1.6.2 on, that page also has the same
      `install.sh` attached, with its sha256 in the notes, for installing from GitHub instead.
 5. The host's env gets the live `STEGOPAY_API_KEY` and `STEGOPAY_WEBHOOK_SECRET`; the human enters those there, not in
@@ -480,6 +480,50 @@ What you do:
 
 **Never run `install.sh` or `signer setup` yourself, and never read `~/stegopay-signer/data`.** The installer
 refuses to run without a real terminal for this reason.
+
+## 7. Moving from your own wallet system (keep the customers' addresses)
+
+Only if the merchant already runs their own deposit addresses and wants existing customers to keep them. A new
+merchant skips this. After the move, existing customers keep their old address; new customers get a new address from
+the signer as usual; both work side by side. It works for Bitcoin, Litecoin, Dogecoin and Solana (SOL, USDC-SOL)
+addresses. The old hot wallet can stay the hot wallet on those networks too.
+
+The merchant's work, once the signer runs (section 6), usually takes a few minutes:
+1. **Export** one file from the old system, one line per address (JSON lines, or CSV with this header):
+   `network,address,key,customer_id`. `network` is `bitcoin`, `litecoin`, `dogecoin` or `solana`; `key` is the
+   address's private key (WIF for Bitcoin, Litecoin and Dogecoin; for Solana the base58 secret key, a 64-number JSON
+   array, or hex); `customer_id` is the merchant's own customer id (the one sent as `customer_id` to `POST /v1/addresses`).
+   Optional columns: `current` (`false`: watch it, but give the customer a new address), and `role` = `hot` on a line
+   without `customer_id` to keep that address as the hot wallet for its network.
+2. **Run one command** on the signer's server, the file going in on stdin:
+   `docker exec -i stegopay-signer python -m signer.cli migrate - < export.jsonl`
+   It checks every key against its address before anything is saved (`--dry-run` only checks and shows the plan),
+   stores the keys encrypted, writes the `keys:` lines in `policy.yaml` itself, makes an encrypted backup in
+   `data/backup/`, sends the customer list (never a key) to StegoPay and restarts the signer. If `CDP_SEED_KEY`
+   isn't set, it says how to make one and stops.
+3. **Confirm once.** The command prints a migration id and a 12-character confirm code, with the counts per network.
+   The merchant checks the counts and confirms:
+   `POST /v1/migrations/{id}/confirm` with `{"code": "<code>"}` (API key). Add `"handover": "now"` once the old system
+   has stopped watching those addresses: deposits count from the next block on.
+4. **Back up and clean up.** Copy `data/backup/` (and `CDP_SEED_KEY`, kept apart from it) somewhere offline, then
+   delete the export file.
+
+Rules to tell the human:
+- **Why the confirm:** the signer alone can only propose a list and the API key alone can only confirm what the signer
+  proposed, so one stolen credential can't send a customer's deposits elsewhere. Proposals expire after 7 days; a new
+  `signer migrate` run replaces one that wasn't confirmed.
+- **Handover:** until `handover` is set, nothing sent to an imported address is credited, because the old system still
+  credits it. Stop the old system's deposit watcher first, then confirm with `"handover": "now"` (or later
+  `POST /v1/handover` with `{"network": "litecoin", "block": "now"}`). What the old system left at those addresses is
+  swept once to the hot wallet, credited to no one, and reported as `handover.swept` for the merchant to settle by hand.
+- **Shared hot wallet:** once StegoPay uses the old hot wallet, the old system must stop sending from it on Bitcoin,
+  Litecoin and Dogecoin (both spending the same coins would clash). On Solana it may keep paying fees from it.
+- **Other tokens** at those addresses (anything except SOL and USDC on Solana) are left alone; the old system can keep
+  moving them with the same keys.
+- `GET /v1/migrations` lists proposals; `GET /v1/addresses/imported` shows each address as pending, active or retired.
+
+What you may do: explain this, and write the export script in the merchant's code. Never run that script, never open
+its output, and never run `signer migrate`: the file holds private keys. The human runs both on their server.
 
 ## Reference
 
