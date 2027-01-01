@@ -96,7 +96,7 @@ Content-Type: application/json
   "success_url": "https://shop.example/thanks",  // optional, where the customer goes after paying
   "cancel_url": "https://shop.example/cart",     // optional, the "back to shop" link
   "metadata": {"cart": "abc"},                   // optional, any JSON object, returned in webhooks
-  "assets": ["USDT-TRON", "USDC-BASE", "BTC"],   // optional, limit the coins offered
+  "assets": ["USDT-TRON", "USDC-BASE", "BTC"],   // optional, offer fewer of the merchant's coins (see below)
   "appearance": {"accent": "#2340c7"}            // optional, make the page look like the app (see below)
 }
 ```
@@ -136,6 +136,34 @@ It is set with the secret key only, never in the checkout link. A small "Powered
 `GET https://api.stegopay.com/v1/payments/{payment_id}` returns the same object (use it to double-check, or for a
 "refresh status" button). `GET https://api.stegopay.com/v1/payments?status=paid&limit=50` lists payments.
 
+**Which coins the checkout offers.** The human picks them in the dashboard (Coins). Don't send `assets` on every payment
+to do the same job: it is for one payment that should offer fewer. Read the setting, or change it in test mode:
+
+```
+GET https://api.stegopay.com/v1/settings/coins
+PUT https://api.stegopay.com/v1/settings/coins      // test keys only; a live account's coins are changed in the dashboard
+
+{
+  "accepted_assets": ["USDT-TRON", "USDC-BASE", "BTC"],  // null = every coin the account can take
+  "accept_other_coins": true,                           // also take other coins, swapped into an accepted dollar coin
+  "settle_order": ["USDC-BASE", "USDT-TRON"]            // "Receive in": the order swaps pay into; null = the default
+}
+```
+
+- `accepted_assets: null` (every account starts there) offers every coin the account can take, and a network that
+  is switched on later adds its coins by itself. A list never grows by itself.
+- An accepted coin is still only offered while its network is on and the merchant's signer can sign it.
+- A payment's `assets` can only narrow the accepted coins. A coin outside them is refused with `400` and
+  `"USDT-ETH isn't one of your accepted coins"`.
+- `accept_other_coins` lets the customer pay in a coin the merchant doesn't take. A swap service turns it into one of
+  the merchant's accepted dollar coins (USDC or USDT tokens), picked in `settle_order`'s order, and pays it to the
+  payment's own address. StegoPay and the merchant never hold the customer's coin. The payment is then paid like any
+  other, and it counts towards the merchant's volume and fees like any other. It needs at least one accepted dollar
+  coin. Test accounts always offer it, so it can be tried there.
+- Fields left out of a `PUT` keep their value. The answer is the same as `GET`: the setting, plus `offered` (the coins a
+  checkout shows now, in its order), `receive_swaps_in`, and `coins`, with every coin, whether it can be picked, and why not.
+- With the API key, `GET https://api.stegopay.com/v1/assets` adds `enabled`, `accepted` and `settles_swaps` to each coin.
+
 ## 2. Receive webhooks
 
 Add an endpoint such as `/webhooks/stegopay`. In test mode you register it yourself (step 3) and get the signing
@@ -150,6 +178,19 @@ secret, `STEGOPAY_WEBHOOK_SECRET`. Each event is a `POST` with a JSON body:
 
 `amount` (owed), `received` and `overpaid` are whole **base units** of `asset` (USDT-TRON has 6 decimals, so
 `49990000` = 49.99 USDT). Use `amount_usd` for your own books.
+
+They are always what the merchant **received**. When the customer paid in another coin through a swap (see "Which coins
+the checkout offers"), the event also has `paid_with`, what the customer sent. Payments paid directly have no
+`paid_with` at all:
+
+```json
+"paid_with": {"asset": "SOL", "symbol": "SOL", "network": "solana", "network_name": "Solana", "amount": "0.34",
+              "via": "swap", "provider": "near-intents"}
+```
+
+`amount` here is a decimal (not base units): what the swap asked the customer to send. `asset` is null for a coin
+StegoPay doesn't list itself; `network` is then the swap service's name for the chain. There are no extra statuses:
+handle `payment.paid` the same way.
 
 Headers: `X-Stego-Timestamp` (unix seconds) and `X-Stego-Signature` (hex HMAC-SHA256).
 
@@ -383,8 +424,8 @@ If yes, do all of this:
      them: it is their account.
    - New signer: the installer asks for the key; paste it there.
    - Signer already running: put `BREEZ_API_KEY=<the key>` in `~/stegopay-signer/signer.env` (`chmod 600`), then restart
-     the signer with that file (this also updates it to signer 1.6.1, pinned by digest):
-     `touch ~/stegopay-signer/signer.env && docker pull 'ghcr.io/stegopay/signer:1.6.1@sha256:7f818e04034f4f69edbaa15a03a70590ce7df352bcd12a3f2abf1c1227108902' && docker rm -f stegopay-signer && docker run -d --name stegopay-signer --restart unless-stopped --env-file ~/stegopay-signer/signer.env -v ~/stegopay-signer/data:/data 'ghcr.io/stegopay/signer:1.6.1@sha256:7f818e04034f4f69edbaa15a03a70590ce7df352bcd12a3f2abf1c1227108902' run`
+     the signer with that file (this also updates it to signer 1.7.0, pinned by digest):
+     `touch ~/stegopay-signer/signer.env && docker pull 'ghcr.io/stegopay/signer:1.7.0@sha256:f21be8fdfb359604efe764e60e944f8a1f0d9699f7fddc465d92034999afb9f5' && docker rm -f stegopay-signer && docker run -d --name stegopay-signer --restart unless-stopped --env-file ~/stegopay-signer/signer.env -v ~/stegopay-signer/data:/data 'ghcr.io/stegopay/signer:1.7.0@sha256:f21be8fdfb359604efe764e60e944f8a1f0d9699f7fddc465d92034999afb9f5' run`
      If you have shell access to that server you may run this yourself once the human has put the key in the file;
      still never open `~/stegopay-signer/data`.
    - `docker logs stegopay-signer | grep Lightning` should say `Lightning on`. Lightning then turns on for the account
@@ -422,13 +463,18 @@ What you do:
    - StegoPay reviews the account, usually within a day. Then create a **live** key, set the live webhook URL, and copy
      its signing secret, all on the dashboard's Developers page.
    - Later, updating the signer is one command. Keys and limits stay in the `data` folder. It installs one exact
-     image, signer 1.6.1 pinned by digest (never a tag such as `:1` or `:latest`, which can be moved):
-     `touch ~/stegopay-signer/signer.env && docker pull 'ghcr.io/stegopay/signer:1.6.1@sha256:7f818e04034f4f69edbaa15a03a70590ce7df352bcd12a3f2abf1c1227108902' && docker rm -f stegopay-signer && docker run -d --name stegopay-signer --restart unless-stopped --env-file ~/stegopay-signer/signer.env -v ~/stegopay-signer/data:/data 'ghcr.io/stegopay/signer:1.6.1@sha256:7f818e04034f4f69edbaa15a03a70590ce7df352bcd12a3f2abf1c1227108902' run`
-     Or `curl -fsSL https://api.stegopay.com/install.sh | sh -s -- update`, which also checks the signature when cosign is installed.
-   - To check the image first, with [cosign](https://docs.sigstore.dev/cosign/system_config/installation/):
-     `cosign verify --certificate-identity 'https://github.com/StegoPay/signer/.github/workflows/release.yml@refs/tags/v1.6.1' --certificate-oidc-issuer 'https://token.actions.githubusercontent.com' 'ghcr.io/stegopay/signer:1.6.1@sha256:7f818e04034f4f69edbaa15a03a70590ce7df352bcd12a3f2abf1c1227108902'`
-     and make sure the digest matches the release page on GitHub, `https://github.com/StegoPay/signer/releases/tag/v1.6.1` (a second source: StegoPay
-     serves this guide and the installer, GitHub serves that page).
+     image, signer 1.7.0 pinned by digest (never a tag such as `:1` or `:latest`, which can be moved):
+     `touch ~/stegopay-signer/signer.env && docker pull 'ghcr.io/stegopay/signer:1.7.0@sha256:f21be8fdfb359604efe764e60e944f8a1f0d9699f7fddc465d92034999afb9f5' && docker rm -f stegopay-signer && docker run -d --name stegopay-signer --restart unless-stopped --env-file ~/stegopay-signer/signer.env -v ~/stegopay-signer/data:/data 'ghcr.io/stegopay/signer:1.7.0@sha256:f21be8fdfb359604efe764e60e944f8a1f0d9699f7fddc465d92034999afb9f5' run`
+     Or `curl -fsSL https://api.stegopay.com/install.sh | sh -s -- update`.
+   - The installer (new install and `update`) checks the image's signature before it pulls or runs it: with cosign if
+     it's installed, else with Sigstore's cosign image in Docker (`ghcr.io/sigstore/cosign/cosign:v3.1.7@sha256:14c59b6bf8c81a92558aef3628978860e0ca4997797cff8d1bb363d61266134d`). The server needs to reach
+     `ghcr.io` and `*.sigstore.dev`. If the check fails or can't run, the installer stops. Only setting
+     `STEGOPAY_SKIP_VERIFY=1` skips it, with a warning; don't suggest that unless the human has checked the image.
+   - To check the image by hand, with [cosign](https://docs.sigstore.dev/cosign/system_config/installation/):
+     `cosign verify --certificate-identity 'https://github.com/StegoPay/signer/.github/workflows/release.yml@refs/tags/v1.7.0' --certificate-oidc-issuer 'https://token.actions.githubusercontent.com' 'ghcr.io/stegopay/signer:1.7.0@sha256:f21be8fdfb359604efe764e60e944f8a1f0d9699f7fddc465d92034999afb9f5'`
+     and make sure the digest matches the release page on GitHub, `https://github.com/StegoPay/signer/releases/tag/v1.7.0` (a second source: StegoPay
+     serves this guide and the installer, GitHub serves that page). From signer 1.6.2 on, that page also has the same
+     `install.sh` attached, with its sha256 in the notes, for installing from GitHub instead.
 5. The host's env gets the live `STEGOPAY_API_KEY` and `STEGOPAY_WEBHOOK_SECRET`; the human enters those there, not in
    this chat. The code doesn't change.
 
@@ -439,6 +485,7 @@ refuses to run without a real terminal for this reason.
 
 - Full API (OpenAPI): `https://api.stegopay.com/docs`
 - Dashboard: `https://stegopay.com/dashboard`
+- Coin setting: `GET/PUT https://api.stegopay.com/v1/settings/coins` (section 1, "Which coins the checkout offers").
 - Coins (use these exact `asset` ids): USDT-ETH, USDC-ETH, USDT-BSC, USDC-BSC, USDT-POLYGON, USDC-BASE,
   USDT-TRON, USDC-SOL, BTC, LTC, DOGE, ETH, ETH-BASE, ETH-ARB, BNB, TRX, SOL, XRP, BTC-LN (Bitcoin over
   Lightning, on once the signer runs it: step 5), and DASH and ZEC (transparent t1 addresses; switched on per account
@@ -452,12 +499,16 @@ refuses to run without a real terminal for this reason.
   Since signer 1.6.0 also Stellar: XLM and USDC-XLM (Circle's dollar coin; both have 7 decimals). It needs
   `max_fee.stellar` in `policy.yaml`. A USDC-XLM payout only reaches an account that already has a trustline for it;
   otherwise it fails before anything is sent. Before Stellar works, the merchant sends 2.5 to 3 XLM to their Stellar
-  hot address: 1 XLM opens the account, 0.5 XLM holds the USDC trustline (the signer adds it by itself once the
+  hot address: 1 XLM opens the account, 0.5 XLM holds the USDC-XLM trustline (the signer adds it by itself once the
   XLM arrives), and the rest pays fees. An XLM payout to an account that doesn't exist yet must be at least 1 XLM.
   Stellar deposits are final as soon as they are in a ledger (a few seconds).
-  Since signer 1.6.0 also The Open Network (TON): GRAM (Gram, formerly Toncoin; 9 decimals) and USDT-TON (6 decimals),
+  Since signer 1.6.0 also The Open Network: GRAM (Gram, formerly Toncoin; 9 decimals) and USDT-TON (6 decimals),
   once the signer has a `ton` line under `max_fee`. Each customer is told apart by the numeric comment returned as
-  `destination_tag`. The merchant sends a little GRAM to the TON hot address before the first payout, which also
+  `destination_tag`. The merchant sends a little GRAM to the GRAM hot address before the first payout, which also
   sets up that wallet. Each USDT-TON payout attaches 0.05 GRAM for its fees; most of it comes back. Deposits are
   final in about a second.
+  Since signer 1.7.0 also Nano: XNO, once the signer has `nano: "0"` under `max_fee` (Nano has no fees). Amounts
+  are in raw: 1 XNO = 10^30 raw, so they run to 31 digits or more. Keep them as strings or big integers, never as
+  floating point numbers. Each customer gets their own `nano_...` account. Deposits are final in about a second. A
+  payment link for a Nano wallet is `nano:<address>?amount=<raw>`.
   `GET /v1/assets` returns the live list. Each payment offers the coins the merchant enabled, stablecoins first.
