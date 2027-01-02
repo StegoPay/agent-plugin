@@ -460,7 +460,8 @@ What you do:
    - It shows a 24-word recovery phrase once. Write it on paper; it's the only backup of the funds.
      If you send payouts, also save the withdrawal secret it shows as `STEGOPAY_WITHDRAWAL_SECRET` in your server's env.
    - Limits (largest withdrawal, daily cap) are in `~/stegopay-signer/data/policy.yaml`; restart the signer after editing.
-   - StegoPay reviews the account, usually within a day. Then create a **live** key, set the live webhook URL, and copy
+   - Once the signer connects, the live account switches on and the owner gets an email. (If StegoPay holds an
+     account for a check, the dashboard says so.) Then create a **live** key, set the live webhook URL, and copy
      its signing secret, all on the dashboard's Developers page.
    - Later, updating the signer is one command. Keys and limits stay in the `data` folder. It installs one exact
      image, signer 1.8.0 pinned by digest (never a tag such as `:1` or `:latest`, which can be moved):
